@@ -17,14 +17,20 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -40,21 +46,26 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
+import com.example.sudosleep.data.repository.OperationResult
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun AddSubjectBottomSheet(
     sheetState: SheetState,
     onDismissRequest: () -> Unit,
-    onSaveSubject: (name: String, colorHex: String, requirements: List<Pair<String, String?>>) -> Unit
+    onSaveSubject: suspend (name: String, colorHex: String, requirements: List<Pair<String, String?>>) -> OperationResult<Long>
 ) {
+    val scope = rememberCoroutineScope()
     var subjectName by remember { mutableStateOf("") }
     var selectedColorHex by remember { mutableStateOf(SUBJECT_COLOR_OPTIONS.first().hex) }
 
@@ -65,15 +76,17 @@ fun AddSubjectBottomSheet(
     var showCustomInputField by remember { mutableStateOf(false) }
     var customInputText by remember { mutableStateOf("") }
     var errorMessage by remember { mutableStateOf<String?>(null) }
+    var isSaving by remember { mutableStateOf(false) }
 
     ModalBottomSheet(
-        onDismissRequest = onDismissRequest,
+        onDismissRequest = { if (!isSaving) onDismissRequest() },
         sheetState = sheetState,
         shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 24.dp)
                 .padding(bottom = 32.dp)
         ) {
@@ -87,14 +100,16 @@ fun AddSubjectBottomSheet(
                     style = MaterialTheme.typography.headlineSmall,
                     fontWeight = FontWeight.Bold
                 )
-                IconButton(onClick = onDismissRequest) {
+                IconButton(
+                    onClick = onDismissRequest,
+                    enabled = !isSaving
+                ) {
                     Icon(Icons.Default.Close, contentDescription = "Close")
                 }
             }
 
             Spacer(modifier = Modifier.height(16.dp))
 
-            // Subject Name
             OutlinedTextField(
                 value = subjectName,
                 onValueChange = {
@@ -104,6 +119,7 @@ fun AddSubjectBottomSheet(
                 label = { Text("Subject Name") },
                 placeholder = { Text("e.g. Mobile Systems & Applications") },
                 singleLine = true,
+                enabled = !isSaving,
                 modifier = Modifier.fillMaxWidth(),
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
                 shape = RoundedCornerShape(12.dp)
@@ -111,7 +127,6 @@ fun AddSubjectBottomSheet(
 
             Spacer(modifier = Modifier.height(20.dp))
 
-            // Color Picker
             Text(
                 text = "Subject Color",
                 style = MaterialTheme.typography.titleMedium,
@@ -132,17 +147,17 @@ fun AddSubjectBottomSheet(
                             .background(option.color)
                             .border(
                                 width = if (isSelected) 3.dp else 0.dp,
-                                color = if (isSelected) MaterialTheme.colorScheme.onSurface else androidx.compose.ui.graphics.Color.Transparent,
+                                color = if (isSelected) MaterialTheme.colorScheme.onSurface else Color.Transparent,
                                 shape = CircleShape
                             )
-                            .clickable { selectedColorHex = option.hex },
+                            .clickable(enabled = !isSaving) { selectedColorHex = option.hex },
                         contentAlignment = Alignment.Center
                     ) {
                         if (isSelected) {
                             Icon(
                                 imageVector = Icons.Default.Check,
                                 contentDescription = "Selected",
-                                tint = androidx.compose.ui.graphics.Color.White,
+                                tint = Color.White,
                                 modifier = Modifier.size(20.dp)
                             )
                         }
@@ -152,7 +167,6 @@ fun AddSubjectBottomSheet(
 
             Spacer(modifier = Modifier.height(24.dp))
 
-            // Required Components Checklist
             Text(
                 text = "Required Components",
                 style = MaterialTheme.typography.titleMedium,
@@ -175,12 +189,14 @@ fun AddSubjectBottomSheet(
                     val isSelected = selectedStandardTypes.contains(type)
                     FilterChip(
                         selected = isSelected,
+                        enabled = !isSaving,
                         onClick = {
                             if (isSelected) {
                                 selectedStandardTypes.remove(type)
                             } else {
                                 selectedStandardTypes.add(type)
                             }
+                            errorMessage = null
                         },
                         label = { Text(type) },
                         leadingIcon = if (isSelected) {
@@ -189,10 +205,10 @@ fun AddSubjectBottomSheet(
                     )
                 }
 
-                // Custom types chips
                 customTypes.forEach { customType ->
                     FilterChip(
                         selected = true,
+                        enabled = !isSaving,
                         onClick = { customTypes.remove(customType) },
                         label = { Text(customType) },
                         trailingIcon = {
@@ -208,10 +224,10 @@ fun AddSubjectBottomSheet(
 
             Spacer(modifier = Modifier.height(12.dp))
 
-            // Add Custom Type Button
             if (!showCustomInputField) {
                 OutlinedButton(
                     onClick = { showCustomInputField = true },
+                    enabled = !isSaving,
                     shape = RoundedCornerShape(12.dp)
                 ) {
                     Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -229,18 +245,22 @@ fun AddSubjectBottomSheet(
                         label = { Text("Custom Activity Name") },
                         placeholder = { Text("e.g. Project / Workshop") },
                         singleLine = true,
+                        enabled = !isSaving,
                         modifier = Modifier.weight(1f),
                         shape = RoundedCornerShape(12.dp)
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     Button(
                         onClick = {
-                            if (customInputText.isNotBlank()) {
-                                customTypes.add(customInputText.trim())
+                            val trimmed = customInputText.trim()
+                            if (trimmed.isNotEmpty()) {
+                                customTypes.add(trimmed)
                                 customInputText = ""
                                 showCustomInputField = false
+                                errorMessage = null
                             }
                         },
+                        enabled = !isSaving,
                         shape = RoundedCornerShape(12.dp)
                     ) {
                         Text("Add")
@@ -249,21 +269,43 @@ fun AddSubjectBottomSheet(
             }
 
             if (errorMessage != null) {
-                Spacer(modifier = Modifier.height(8.dp))
-                Text(
-                    text = errorMessage!!,
-                    color = MaterialTheme.colorScheme.error,
-                    style = MaterialTheme.typography.bodySmall
-                )
+                Spacer(modifier = Modifier.height(12.dp))
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            Icons.Default.ErrorOutline,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onErrorContainer,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = errorMessage!!,
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
+                }
             }
 
-            Spacer(modifier = Modifier.height(28.dp))
+            Spacer(modifier = Modifier.height(24.dp))
 
-            // Save Subject Button
             Button(
                 onClick = {
-                    if (subjectName.isBlank()) {
+                    val trimmedName = subjectName.trim()
+                    if (trimmedName.isEmpty()) {
                         errorMessage = "Please enter a subject name"
+                        return@Button
+                    }
+                    if (trimmedName.length > 100) {
+                        errorMessage = "Subject name must be at most 100 characters"
                         return@Button
                     }
                     val requirements = mutableListOf<Pair<String, String?>>()
@@ -278,22 +320,46 @@ fun AddSubjectBottomSheet(
                         return@Button
                     }
 
-                    onSaveSubject(
-                        subjectName.trim(),
-                        selectedColorHex,
-                        requirements
-                    )
+                    scope.launch {
+                        isSaving = true
+                        errorMessage = null
+                        val result = onSaveSubject(trimmedName, selectedColorHex, requirements)
+                        isSaving = false
+                        when (result) {
+                            is OperationResult.Success -> {
+                                sheetState.hide()
+                                onDismissRequest()
+                            }
+                            is OperationResult.Failure -> {
+                                errorMessage = "Failed to save subject: ${result.message}"
+                            }
+                            is OperationResult.ScheduleConflict -> {
+                                errorMessage = result.message
+                            }
+                        }
+                    }
                 },
+                enabled = !isSaving,
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(52.dp),
                 shape = RoundedCornerShape(16.dp)
             ) {
-                Text(
-                    text = "Save Subject",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold
-                )
+                if (isSaving) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(20.dp),
+                        strokeWidth = 2.dp,
+                        color = MaterialTheme.colorScheme.onPrimary
+                    )
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Text("Saving...", fontWeight = FontWeight.Bold)
+                } else {
+                    Text(
+                        text = "Save Subject",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
             }
         }
     }

@@ -1,23 +1,19 @@
-# Sudo Sleep — Timetable & Academic Planner
+# Sudo Sleep — Android Timetable & Academic Planner
 
-Subjects, weighted gradebook, weekly timetable with week-aware conflict detection.
+Subjects, weighted gradebook, weekly timetable with week-aware conflict detection, exams & deadlines, local reminders, and PNG/PDF timetable export.
 
 ```
-Sudo_Sleep/
+SudoSleep/
 ├── android/   Android client (Kotlin, Jetpack Compose, Material 3)
-├── backend/   REST API (Java 21, Spring Boot, Spring Data JPA, PostgreSQL, Swagger)
 └── docs/      Database design (Mermaid ER diagram, constraints)
 ```
 
-The two apps are independent projects with their own Gradle build. They only talk to each other over HTTP/JSON:
+The backend REST API lives on its own branch (`sudo-sleep-backend`) and is deployed at:
+- **API Base URL:** `https://oem-yoga-slim-6-14apu8.tail534c9f.ts.net:8443/`
+- **Swagger UI:** `https://oem-yoga-slim-6-14apu8.tail534c9f.ts.net:8443/swagger-ui/index.html`
 
-```
-Android app  ──HTTP/JSON──▶  Spring Boot API  ──JPA/Hibernate──▶  PostgreSQL
-```
+## Getting Started
 
-| Folder | Open in | Details |
-|---|---|---|
-| `android/` | Android Studio | [android/README.md](android/README.md) |
-| `backend/` | IntelliJ IDEA | [backend/README.md](backend/README.md) |
-
-Database design: [docs/database.md](docs/database.md)
+1. Open `android/` in **Android Studio**.
+2. Sync Gradle and build/run `:app` (the deployed HTTPS `API_BASE_URL` is configured by default and can optionally be overridden in `android/local.properties`).
+3. See [android/README.md](android/README.md) for app features and configuration details.
