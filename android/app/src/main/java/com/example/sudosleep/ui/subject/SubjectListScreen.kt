@@ -38,6 +38,7 @@ import androidx.compose.material3.SuggestionChip
 import androidx.compose.material3.SuggestionChipDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -59,7 +60,8 @@ import com.example.sudosleep.ui.viewmodel.SubjectViewModel
 fun SubjectListScreen(
     viewModel: SubjectViewModel,
     onSelectSubject: (SubjectWithDetails) -> Unit,
-    onOpenSemesterManager: (() -> Unit)? = null
+    onOpenSemesterManager: (() -> Unit)? = null,
+    onRefresh: (() -> Unit)? = null
 ) {
     val subjectsWithDetails by viewModel.allSubjectsWithDetails.collectAsState()
     val serverSemesterGpa by viewModel.serverSemesterGpa.collectAsState()
@@ -106,13 +108,13 @@ fun SubjectListScreen(
             }
         }
     ) { padding ->
-        LazyColumn(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding)
-                .padding(horizontal = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
-        ) {
+        val listContent: @Composable () -> Unit = {
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp)
+            ) {
             item {
                 Spacer(modifier = Modifier.height(8.dp))
                 // Overall GPA Hero Banner
@@ -373,6 +375,27 @@ fun SubjectListScreen(
 
             item {
                 Spacer(modifier = Modifier.height(80.dp))
+            }
+        }
+        }
+
+        if (onRefresh != null) {
+            PullToRefreshBox(
+                isRefreshing = isSyncing,
+                onRefresh = onRefresh,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(padding)
+            ) {
+                listContent()
+            }
+        } else {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(padding)
+            ) {
+                listContent()
             }
         }
     }

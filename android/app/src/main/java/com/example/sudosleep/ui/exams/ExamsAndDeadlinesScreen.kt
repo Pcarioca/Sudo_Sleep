@@ -66,6 +66,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
@@ -98,7 +99,8 @@ val EVENT_TYPES = listOf("Exam", "Midterm", "Project Deadline", "Quiz", "Custom 
 @Composable
 fun ExamsAndDeadlinesScreen(
     viewModel: TimetableViewModel,
-    defaultReminderOffsetsCsv: String = "15,60,1440"
+    defaultReminderOffsetsCsv: String = "15,60,1440",
+    onRefresh: (() -> Unit)? = null
 ) {
     val events by viewModel.allAcademicEvents.collectAsState()
     val subjects by viewModel.allSubjects.collectAsState()
@@ -165,13 +167,13 @@ fun ExamsAndDeadlinesScreen(
             }
         }
     ) { padding ->
-        LazyColumn(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding)
-                .padding(horizontal = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
-        ) {
+        val listContent: @Composable () -> Unit = {
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
             item {
                 Spacer(modifier = Modifier.height(4.dp))
                 val nextEvent = upcomingEvents.firstOrNull()
@@ -322,6 +324,27 @@ fun ExamsAndDeadlinesScreen(
 
             item {
                 Spacer(modifier = Modifier.height(88.dp))
+            }
+        }
+        }
+
+        if (onRefresh != null) {
+            PullToRefreshBox(
+                isRefreshing = isSyncing,
+                onRefresh = onRefresh,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(padding)
+            ) {
+                listContent()
+            }
+        } else {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(padding)
+            ) {
+                listContent()
             }
         }
     }

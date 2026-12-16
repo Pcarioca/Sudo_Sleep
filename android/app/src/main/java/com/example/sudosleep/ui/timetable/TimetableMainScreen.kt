@@ -36,6 +36,7 @@ import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -118,7 +119,8 @@ private sealed interface PendingConflictAction {
 @Composable
 fun TimetableMainScreen(
     viewModel: TimetableViewModel,
-    preferencesManager: UserPreferencesManager
+    preferencesManager: UserPreferencesManager,
+    onRefresh: (() -> Unit)? = null
 ) {
     val selectedDay by viewModel.selectedDay.collectAsState()
     val viewMode by viewModel.viewMode.collectAsState()
@@ -127,6 +129,7 @@ fun TimetableMainScreen(
     val allSubjects by viewModel.allSubjects.collectAsState()
     val unscheduledReqs by viewModel.unscheduledRequirements.collectAsState()
     val activeSemester by viewModel.activeSemester.collectAsState()
+    val isSyncing by viewModel.isSyncing.collectAsState()
     val prefs by preferencesManager.state.collectAsState()
 
     val semesterWeeksCount = activeSemester?.weeksCount ?: 14
@@ -633,23 +636,52 @@ fun TimetableMainScreen(
                 }
 
                 CalendarViewMode.MONTH -> {
-                    TimetableMonthView(
-                        allEntries = allEntries,
-                        allEvents = allEvents,
-                        onJumpToDayView = { dayOfWeek ->
-                            viewModel.setSelectedDay(dayOfWeek)
-                            viewModel.setViewMode(CalendarViewMode.DAY)
-                        },
-                        onAddEventOnDate = { epochDay ->
-                            addExamOnEpochDay = epochDay
-                        },
-                        onEntryClick = { entryItem, selectedDate ->
-                            selectedEntryReferenceDate = selectedDate
-                            selectedEntryDetailId = entryItem.entry.id
-                        },
-                        onEventClick = { selectedExamDetail = it },
-                        modifier = Modifier.weight(1f)
-                    )
+                    val monthViewContent: @Composable () -> Unit = {
+                        TimetableMonthView(
+                            allEntries = allEntries,
+                            allEvents = allEvents,
+                            onJumpToDayView = { dayOfWeek ->
+                                viewModel.setSelectedDay(dayOfWeek)
+                                viewModel.setViewMode(CalendarViewMode.DAY)
+                            },
+                            onAddEventOnDate = { epochDay ->
+                                addExamOnEpochDay = epochDay
+                            },
+                            onEntryClick = { entryItem, selectedDate ->
+                                selectedEntryReferenceDate = selectedDate
+                                selectedEntryDetailId = entryItem.entry.id
+                            },
+                            onEventClick = { selectedExamDetail = it },
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
+                    if (onRefresh != null) {
+                        PullToRefreshBox(
+                            isRefreshing = isSyncing,
+                            onRefresh = onRefresh,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            monthViewContent()
+                        }
+                    } else {
+                        TimetableMonthView(
+                            allEntries = allEntries,
+                            allEvents = allEvents,
+                            onJumpToDayView = { dayOfWeek ->
+                                viewModel.setSelectedDay(dayOfWeek)
+                                viewModel.setViewMode(CalendarViewMode.DAY)
+                            },
+                            onAddEventOnDate = { epochDay ->
+                                addExamOnEpochDay = epochDay
+                            },
+                            onEntryClick = { entryItem, selectedDate ->
+                                selectedEntryReferenceDate = selectedDate
+                                selectedEntryDetailId = entryItem.entry.id
+                            },
+                            onEventClick = { selectedExamDetail = it },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
                 }
             }
         }

@@ -40,6 +40,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.withContext
 import retrofit2.HttpException
 import java.time.DayOfWeek
@@ -86,6 +87,10 @@ class SudoSleepRepository(
 
     private val _isSyncing = MutableStateFlow(false)
     val isSyncing: StateFlow<Boolean> = _isSyncing.asStateFlow()
+
+    private val syncMutex = Mutex()
+    @Volatile
+    private var lastSuccessfulSyncMillis: Long = 0L
 
     private val _hasSyncedOnce = MutableStateFlow(false)
     val hasSyncedOnce: StateFlow<Boolean> = _hasSyncedOnce.asStateFlow()
@@ -221,9 +226,23 @@ class SudoSleepRepository(
 
     // ---- Full Backend Sync & Semesters ----
 
-    suspend fun syncFromBackend(showSuccessMessage: Boolean = false): OperationResult<Unit> {
+    suspend fun syncFromBackend(
+        showSuccessMessage: Boolean = false,
+        minIntervalMillis: Long = 0L
+    ): OperationResult<Unit> {
         val (api, store) = requireSignedInApi()
             ?: return OperationResult.Failure("You must be signed in to sync with the server.")
+
+        if (minIntervalMillis > 0L && lastSuccessfulSyncMillis > 0L) {
+            val elapsed = System.currentTimeMillis() - lastSuccessfulSyncMillis
+            if (elapsed in 0 until minIntervalMillis) {
+                return OperationResult.Success(Unit)
+            }
+        }
+
+        if (!syncMutex.tryLock()) {
+            return OperationResult.Success(Unit)
+        }
 
         return withContext(ioDispatcher) {
             _isSyncing.value = true
@@ -232,6 +251,7 @@ class SudoSleepRepository(
                 pullSemesterSnapshot(api, semester.id)
                 _lastSyncError.value = null
                 _hasSyncedOnce.value = true
+                lastSuccessfulSyncMillis = System.currentTimeMillis()
                 if (showSuccessMessage) {
                     _syncMessages.tryEmit("Schedule synced with server ✨")
                 }
@@ -243,6 +263,7 @@ class SudoSleepRepository(
                         pullSemesterSnapshot(api, freshSemester.id)
                         _lastSyncError.value = null
                         _hasSyncedOnce.value = true
+                        lastSuccessfulSyncMillis = System.currentTimeMillis()
                         if (showSuccessMessage) {
                             _syncMessages.tryEmit("Schedule synced with server ✨")
                         }
@@ -271,6 +292,7 @@ class SudoSleepRepository(
                 OperationResult.Failure(parsed.message, parsed.isNetworkError)
             } finally {
                 _isSyncing.value = false
+                syncMutex.unlock()
             }
         }
     }
@@ -1457,6 +1479,7 @@ class SudoSleepRepository(
             _serverSubjectSummaries.value = emptyMap()
             _lastSyncError.value = null
             _hasSyncedOnce.value = false
+            lastSuccessfulSyncMillis = 0L
         }
     }
 

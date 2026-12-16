@@ -80,9 +80,15 @@ class TimetableViewModel(private val repository: SudoSleepRepository) : ViewMode
     val lastSyncError: StateFlow<String?> = repository.lastSyncError
     val syncMessages = repository.syncMessages
 
-    fun refreshFromBackend(showSuccessMessage: Boolean = false) {
+    fun refreshFromBackend(
+        showSuccessMessage: Boolean = false,
+        minIntervalMillis: Long = 0L
+    ) {
         viewModelScope.launch {
-            repository.syncFromBackend(showSuccessMessage = showSuccessMessage)
+            repository.syncFromBackend(
+                showSuccessMessage = showSuccessMessage,
+                minIntervalMillis = minIntervalMillis
+            )
         }
     }
 

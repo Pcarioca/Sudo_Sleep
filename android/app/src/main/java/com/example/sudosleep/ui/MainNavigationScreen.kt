@@ -1,7 +1,11 @@
 package com.example.sudosleep.ui
 
+import android.Manifest
 import android.app.Activity
+import android.os.Build
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -82,11 +86,15 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
@@ -196,6 +204,43 @@ fun MainNavigationScreen(
         }
     }
 
+    // Automatically refresh profile & schedule when returning to foreground in Signed-In mode
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var lastForegroundCheckMillis by remember { mutableLongStateOf(0L) }
+    DisposableEffect(lifecycleOwner, prefs.sessionMode) {
+        var skippedInitialResume = false
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                if (!skippedInitialResume) {
+                    skippedInitialResume = true
+                    return@LifecycleEventObserver
+                }
+                if (prefs.sessionMode == AppSessionMode.SIGNED_IN && !isRestoringSession) {
+                    val now = System.currentTimeMillis()
+                    if (now - lastForegroundCheckMillis >= 15_000L) {
+                        lastForegroundCheckMillis = now
+                        scope.launch {
+                            when (authManager.restoreSessionIfAvailable()) {
+                                AuthManager.SessionRestoreResult.RESTORED -> {
+                                    isSessionOffline = false
+                                    timetableViewModel.refreshFromBackend(minIntervalMillis = 15_000L)
+                                }
+                                AuthManager.SessionRestoreResult.OFFLINE_CACHED -> {
+                                    isSessionOffline = true
+                                }
+                                AuthManager.SessionRestoreResult.EXPIRED_OR_SIGNED_OUT -> {
+                                    activeSubjectDetailId = null
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
     // Surface background sync errors / notices cleanly via Snackbar
     LaunchedEffect(Unit) {
         timetableViewModel.syncMessages.collect { message ->
@@ -211,6 +256,50 @@ fun MainNavigationScreen(
         activeSubjectDetailId?.let { targetId ->
             allSubjectsWithDetails.firstOrNull { it.subject.id == targetId }
         }
+    }
+
+    // Request POST_NOTIFICATIONS runtime permission politely on Android 13+ the first time the user enters the app
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted && prefs.isInApp) {
+            NotificationHelper.syncAllAlarms(
+                context = context,
+                globalEnabled = prefs.globalNotificationsEnabled,
+                entries = allEntries,
+                events = allEvents
+            )
+        }
+    }
+
+    LaunchedEffect(prefs.sessionMode, prefs.globalNotificationsEnabled, isRestoringSession) {
+        if (
+            prefs.isInApp &&
+            !isRestoringSession &&
+            prefs.globalNotificationsEnabled &&
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            !NotificationHelper.hasNotificationPermission(context) &&
+            !NotificationHelper.hasPromptedNotificationPermission(context)
+        ) {
+            NotificationHelper.markNotificationPermissionPrompted(context)
+            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
+
+    // Re-sync alarms whenever returning to foreground (e.g. after granting permissions in System Settings)
+    DisposableEffect(lifecycleOwner, prefs.sessionMode, prefs.globalNotificationsEnabled, allEntries, allEvents) {
+        val alarmResumeObserver = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME && prefs.isInApp) {
+                NotificationHelper.syncAllAlarms(
+                    context = context,
+                    globalEnabled = prefs.globalNotificationsEnabled,
+                    entries = allEntries,
+                    events = allEvents
+                )
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(alarmResumeObserver)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(alarmResumeObserver) }
     }
 
     // Synchronize AlarmManager local notifications for whichever mode is active (Signed-In or Local-Only)
@@ -685,6 +774,20 @@ fun MainNavigationScreen(
                                 }
                             },
                             actions = {
+                                if (prefs.isLoggedIn) {
+                                    IconButton(
+                                        onClick = {
+                                            isSessionOffline = false
+                                            timetableViewModel.refreshFromBackend(showSuccessMessage = true)
+                                        },
+                                        enabled = !isSyncing
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Sync,
+                                            contentDescription = "Sync with server"
+                                        )
+                                    }
+                                }
                                 IconButton(
                                     onClick = {
                                         activeSubjectDetailId = null
@@ -885,11 +988,19 @@ fun MainNavigationScreen(
                                 }
                             )
                         } else {
+                            val signedInRefresh: (() -> Unit)? = if (prefs.isLoggedIn) {
+                                {
+                                    isSessionOffline = false
+                                    timetableViewModel.refreshFromBackend(showSuccessMessage = true)
+                                }
+                            } else null
+
                             when (currentDestination) {
                                 AppDestination.TIMETABLE -> {
                                     TimetableMainScreen(
                                         viewModel = timetableViewModel,
-                                        preferencesManager = preferencesManager
+                                        preferencesManager = preferencesManager,
+                                        onRefresh = signedInRefresh
                                     )
                                 }
                                 AppDestination.SUBJECTS -> {
@@ -898,13 +1009,15 @@ fun MainNavigationScreen(
                                         onSelectSubject = { activeSubjectDetailId = it.subject.id },
                                         onOpenSemesterManager = if (prefs.isLoggedIn) {
                                             { showSemesterManagerDialog = true }
-                                        } else null
+                                        } else null,
+                                        onRefresh = signedInRefresh
                                     )
                                 }
                                 AppDestination.EXAMS -> {
                                     ExamsAndDeadlinesScreen(
                                         viewModel = timetableViewModel,
-                                        defaultReminderOffsetsCsv = prefs.defaultReminderOffsetsCsv
+                                        defaultReminderOffsetsCsv = prefs.defaultReminderOffsetsCsv,
+                                        onRefresh = signedInRefresh
                                     )
                                 }
                                 AppDestination.EXPORT -> {

@@ -1,7 +1,10 @@
 package com.example.sudosleep.ui.settings
 
 import android.Manifest
+import android.content.Intent
+import android.net.Uri
 import android.os.Build
+import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -22,7 +25,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Alarm
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.DeleteForever
@@ -30,6 +35,7 @@ import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material.icons.filled.Replay
+import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -45,8 +51,10 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -56,12 +64,22 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.sudosleep.data.auth.AuthManager
 import com.example.sudosleep.data.preferences.AppColorTheme
 import com.example.sudosleep.data.preferences.DarkModeConfig
 import com.example.sudosleep.data.preferences.UserPreferencesManager
 import com.example.sudosleep.notifications.NotificationHelper
 import kotlinx.coroutines.launch
+
+private enum class PendingNotificationAction {
+    NONE,
+    INSTANT_TEST,
+    SCHEDULED_TEST,
+    ENABLE_REMINDERS
+}
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -75,21 +93,110 @@ fun SettingsAndNotificationsScreen(
 ) {
     val prefs by preferencesManager.state.collectAsState()
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
     val selectedOffsets = prefs.getDefaultReminderOffsets()
 
     var isSavingReminders by remember { mutableStateOf(false) }
     var showDeleteAccountDialog by remember { mutableStateOf(false) }
     var isDeletingAccount by remember { mutableStateOf(false) }
+    var statusRefreshTick by remember { mutableIntStateOf(0) }
+    var pendingAction by remember { mutableStateOf(PendingNotificationAction.NONE) }
+
+    // Refresh permission & scheduled alarm status whenever the user returns from system Settings
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                statusRefreshTick++
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    val hasNotificationPermission = remember(statusRefreshTick) {
+        NotificationHelper.hasNotificationPermission(context)
+    }
+    val canScheduleExactAlarms = remember(statusRefreshTick) {
+        NotificationHelper.canScheduleExactAlarms(context)
+    }
+    val alarmSummary = remember(statusRefreshTick, prefs.globalNotificationsEnabled, prefs.sessionMode) {
+        NotificationHelper.getScheduledAlarmSummary(context)
+    }
+
+    val openAppNotificationSettings: () -> Unit = {
+        val intent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+            putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        runCatching { context.startActivity(intent) }.onFailure {
+            val fallback = Intent(
+                Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                Uri.fromParts("package", context.packageName, null)
+            ).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
+            runCatching { context.startActivity(fallback) }
+        }
+    }
+
+    val openExactAlarmSettings: () -> Unit = {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            val intent = Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM).apply {
+                data = Uri.parse("package:${context.packageName}")
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            runCatching { context.startActivity(intent) }
+        }
+    }
 
     val permissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
+        statusRefreshTick++
+        val actionToRun = pendingAction
+        pendingAction = PendingNotificationAction.NONE
+
         if (granted) {
-            NotificationHelper.sendInstantTestNotification(context)
-            Toast.makeText(context, "Test notification sent! 🎉", Toast.LENGTH_SHORT).show()
+            scope.launch {
+                NotificationHelper.rescheduleFromStorage(context)
+                statusRefreshTick++
+            }
+            when (actionToRun) {
+                PendingNotificationAction.INSTANT_TEST -> {
+                    NotificationHelper.sendInstantTestNotification(context)
+                    Toast.makeText(context, "Test notification sent! 🎉", Toast.LENGTH_SHORT).show()
+                }
+                PendingNotificationAction.SCHEDULED_TEST -> {
+                    NotificationHelper.scheduleDelayedTestAlarm(context, delaySeconds = 10)
+                    Toast.makeText(
+                        context,
+                        "Scheduled reminder armed for 10 seconds from now! ⏰",
+                        Toast.LENGTH_LONG
+                    ).show()
+                }
+                PendingNotificationAction.ENABLE_REMINDERS -> {
+                    preferencesManager.setGlobalNotificationsEnabled(true)
+                    Toast.makeText(context, "Reminders enabled! 🔔", Toast.LENGTH_SHORT).show()
+                }
+                PendingNotificationAction.NONE -> Unit
+            }
         } else {
-            Toast.makeText(context, "Notification permission is required to show alerts.", Toast.LENGTH_SHORT).show()
+            Toast.makeText(
+                context,
+                "Notification permission denied. Tap 'Open Notification Settings' to enable alerts.",
+                Toast.LENGTH_LONG
+            ).show()
+        }
+    }
+
+    val ensurePermissionAndRun: (PendingNotificationAction, () -> Unit) -> Unit = { action, block ->
+        if (NotificationHelper.hasNotificationPermission(context)) {
+            block()
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            pendingAction = action
+            NotificationHelper.markNotificationPermissionPrompted(context)
+            permissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        } else {
+            openAppNotificationSettings()
         }
     }
 
@@ -261,8 +368,104 @@ fun SettingsAndNotificationsScreen(
 
                         Switch(
                             checked = prefs.globalNotificationsEnabled,
-                            onCheckedChange = { preferencesManager.setGlobalNotificationsEnabled(it) }
+                            onCheckedChange = { enabled ->
+                                if (enabled && !NotificationHelper.hasNotificationPermission(context)) {
+                                    ensurePermissionAndRun(PendingNotificationAction.ENABLE_REMINDERS) {
+                                        preferencesManager.setGlobalNotificationsEnabled(true)
+                                    }
+                                } else {
+                                    preferencesManager.setGlobalNotificationsEnabled(enabled)
+                                    statusRefreshTick++
+                                }
+                            }
                         )
+                    }
+
+                    Spacer(modifier = Modifier.height(12.dp))
+
+                    // Live device notification & exact-alarm health status
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = if (hasNotificationPermission && canScheduleExactAlarms) {
+                            MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f)
+                        } else {
+                            MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.65f)
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(
+                                    imageVector = if (hasNotificationPermission && canScheduleExactAlarms) {
+                                        Icons.Default.CheckCircle
+                                    } else {
+                                        Icons.Default.WarningAmber
+                                    },
+                                    contentDescription = null,
+                                    tint = if (hasNotificationPermission && canScheduleExactAlarms) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.error
+                                    },
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = when {
+                                        !hasNotificationPermission -> "Notifications are blocked on this phone"
+                                        !canScheduleExactAlarms -> "Exact alarm permission needed for on-time alerts"
+                                        !prefs.globalNotificationsEnabled -> "Reminders are paused in app settings"
+                                        alarmSummary.armedCount > 0 -> "${alarmSummary.armedCount} upcoming reminders armed"
+                                        else -> "Notifications ready (no upcoming reminders yet)"
+                                    },
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+
+                            val nextTriggerText = alarmSummary.formatNextTrigger()
+                            if (prefs.globalNotificationsEnabled && nextTriggerText != null && alarmSummary.armedCount > 0) {
+                                Text(
+                                    text = "Next alert: $nextTriggerText" +
+                                        (alarmSummary.nextTitle?.let { " • $it" } ?: ""),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+
+                            if (!hasNotificationPermission) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                        Button(
+                                            onClick = {
+                                                pendingAction = PendingNotificationAction.ENABLE_REMINDERS
+                                                NotificationHelper.markNotificationPermissionPrompted(context)
+                                                permissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                            },
+                                            shape = RoundedCornerShape(10.dp)
+                                        ) {
+                                            Text("Allow Notifications")
+                                        }
+                                    }
+                                    OutlinedButton(
+                                        onClick = openAppNotificationSettings,
+                                        shape = RoundedCornerShape(10.dp)
+                                    ) {
+                                        Text("System Settings")
+                                    }
+                                }
+                            } else if (!canScheduleExactAlarms) {
+                                Button(
+                                    onClick = openExactAlarmSettings,
+                                    shape = RoundedCornerShape(10.dp)
+                                ) {
+                                    Text("Allow Exact Alarms")
+                                }
+                            }
+                        }
                     }
 
                     Spacer(modifier = Modifier.height(16.dp))
@@ -335,9 +538,7 @@ fun SettingsAndNotificationsScreen(
 
                     Button(
                         onClick = {
-                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                                permissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                            } else {
+                            ensurePermissionAndRun(PendingNotificationAction.INSTANT_TEST) {
                                 NotificationHelper.sendInstantTestNotification(context)
                                 Toast.makeText(context, "Test notification sent! 🎉", Toast.LENGTH_SHORT).show()
                             }
@@ -348,6 +549,27 @@ fun SettingsAndNotificationsScreen(
                         Icon(Icons.Default.NotificationsActive, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(8.dp))
                         Text("Send Test Notification Now")
+                    }
+
+                    Spacer(modifier = Modifier.height(8.dp))
+
+                    OutlinedButton(
+                        onClick = {
+                            ensurePermissionAndRun(PendingNotificationAction.SCHEDULED_TEST) {
+                                NotificationHelper.scheduleDelayedTestAlarm(context, delaySeconds = 10)
+                                Toast.makeText(
+                                    context,
+                                    "Scheduled reminder armed for 10 seconds from now! ⏰",
+                                    Toast.LENGTH_LONG
+                                ).show()
+                            }
+                        },
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(Icons.Default.Alarm, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Test Scheduled Reminder (in 10s)")
                     }
                 }
             }

@@ -1,7 +1,7 @@
 package com.example.sudosleep.ui.timetable
 
 import java.time.DayOfWeek
-import java.time.LocalDate
+import java.time.LocalDateTime
 import java.time.temporal.TemporalAdjusters
 import java.util.Locale
 import androidx.compose.animation.AnimatedVisibility
@@ -889,7 +889,13 @@ fun ScheduleEntryBottomSheet(
                                 return@Button
                             }
                             val targetDow = DayOfWeek.of(selectedDay.coerceIn(1, 7))
-                            val nextDate = LocalDate.now().with(TemporalAdjusters.nextOrSame(targetDow))
+                            val now = LocalDateTime.now()
+                            val candidateDate = now.toLocalDate().with(TemporalAdjusters.nextOrSame(targetDow))
+                            val nextDate = if (candidateDate.atTime(selectedStartHour, 0).isBefore(now)) {
+                                candidateDate.plusWeeks(1)
+                            } else {
+                                candidateDate
+                            }
                             scope.launch {
                                 isSaving = true
                                 errorMessage = null
