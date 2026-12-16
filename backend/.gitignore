@@ -1,0 +1,8 @@
+build/
+out/
+.gradle/
+*.iml
+.idea/
+.env
+.env.*
+!.env.example

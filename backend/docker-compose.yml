@@ -1,0 +1,27 @@
+services:
+  backend:
+    build: .
+    container_name: sudosleep-backend
+    depends_on:
+      - postgres
+    env_file:
+      - .env
+    environment:
+      DB_URL: jdbc:postgresql://postgres:5432/sudosleep
+      SERVER_PORT: 2004
+    ports:
+      - "2004:2004"
+  postgres:
+    image: postgres:17
+    container_name: sudosleep-postgres
+    environment:
+      POSTGRES_DB: sudosleep
+      POSTGRES_USER: sudosleep
+      POSTGRES_PASSWORD: sudosleep
+    ports:
+      - "5432:5432"
+    volumes:
+      - sudosleep-pgdata:/var/lib/postgresql/data
+
+volumes:
+  sudosleep-pgdata:
